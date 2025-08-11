@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Bouche Theremin</title>
+  <style>
+    video { transform: scaleX(-1); }
+    canvas { position: absolute; top: 0; left: 0; }
+  </style>
+</head>
+<body>
+  <video id="video" autoplay playsinline></video>
+  <canvas id="canvas"></canvas>
+
+  <script type="module">
+    import { FaceMesh } from '@mediapipe/face_mesh';
+    import { Camera } from '@mediapipe/camera_utils';
+
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+
+    // Audio
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const oscillator = audioCtx.createOscillator();
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(200, audioCtx.currentTime);
+    oscillator.start();
+    const gainNode = audioCtx.createGain();
+    gainNode.gain.value = 0.1;
+    oscillator.connect(gainNode).connect(audioCtx.destination);
+
+    // Fonction pour calculer l'ouverture de la bouche
+    function mouthOpenRatio(landmarks) {
+      const topLip = landmarks[13];  // point milieu lèvre sup
+      const bottomLip = landmarks[14]; // point milieu lèvre inf
+      const distance = Math.sqrt(
+        (topLip.x - bottomLip.x) ** 2 +
+        (topLip.y - bottomLip.y) ** 2
+      );
+      return distance;
+    }
+
+    const faceMesh = new FaceMesh({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+    });
+    faceMesh.setOptions({
+      maxNumFaces: 1,
+      refineLandmarks: true,
+      minDetectionConfidence: 0.5,
+      minTrackingConfidence: 0.5
+    });
+
+    faceMesh.onResults(results => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
+      if (results.multiFaceLandmarks.length > 0) {
+        const landmarks = results.multiFaceLandmarks[0];
+        const openness = mouthOpenRatio(landmarks);
+        // Mapper ouverture (0.01 - 0.08) vers fréquence (100Hz - 1000Hz)
+        const freq = 100 + (openness - 0.01) * (900 / 0.07);
+        oscillator.frequency.setValueAtTime(Math.max(100, Math.min(1000, freq)), audioCtx.currentTime);
+      }
+    });
+
+    // Initialiser la caméra
+    const camera = new Camera(video, {
+      onFrame: async () => {
+        await faceMesh.send({ image: video });
+      },
+      width: 640,
+      height: 480
+    });
+
+    navigator.mediaDevices.getUserMedia({ video: true }).then(() => {
+      canvas.width = 640;
+      canvas.height = 480;
+      camera.start();
+    });
+  </script>
+</body>
+</html>
